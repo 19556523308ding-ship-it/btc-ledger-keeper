@@ -55,6 +55,7 @@ let heldAsset: string | null = null;
 let peakClose = 0;
 let pending: Pending | null = null;
 let entries = 0;
+let filledBuys = 0; // completed trades; the qualifying-trade fallback keys off this, not orders issued
 let cooldownUntilStep = -1;
 let fallbackDone = false;
 
@@ -100,10 +101,24 @@ function decide(line: string): object {
   st.emaSlow = emaStep(st.emaSlow, price, 24);
   st.lastT = tNum;
 
+  // Expire a pending order whose fill step has passed with no line from its asset:
+  // other assets advancing beyond t + STEP proves the fill candle never existed.
+  if (pending !== null && pending.asset !== asset && tNum > pending.t + STEP_MS) {
+    if (pending.side === 'buy') {
+      heldAsset = null;
+      entries = Math.max(0, entries - 1); // rejected orders do not consume the entry budget
+      if (pending.fallback) fallbackDone = false;
+      cooldownUntilStep = Math.max(cooldownUntilStep, step + 4);
+    }
+    // A rejected sell leaves heldAsset untouched; the exit logic retries it.
+    pending = null;
+  }
+
   // Resolve a pending order on this asset: filled iff this is the very next step.
   if (pending !== null && pending.asset === asset) {
     const filled = tNum === pending.t + STEP_MS;
     if (filled && pending.side === 'buy') {
+      filledBuys += 1;
       heldAsset = asset;
       peakClose = price;
       if (pending.fallback) {
@@ -118,12 +133,12 @@ function decide(line: string): object {
       peakClose = 0;
     } else if (!filled && pending.side === 'buy') {
       // Rejected (no candle at the fill step): we are flat; allow a retry after cooldown.
+      // Any rejected buy (trend or fallback) returns its entry slot, and filledBuys
+      // stays 0, so the qualifying-trade fallback can still fire later.
       heldAsset = null;
       cooldownUntilStep = step + 4;
-      if (pending.fallback) {
-        fallbackDone = false;
-        entries = Math.max(0, entries - 1); // retry the qualifying trade on a later line
-      }
+      entries = Math.max(0, entries - 1);
+      if (pending.fallback) fallbackDone = false;
     }
     pending = null;
   }
@@ -144,8 +159,9 @@ function decide(line: string): object {
   // Flat, but an order is still in flight: start nothing else.
   if (pending !== null) return HOLD;
 
-  // Qualifying-trade fallback: no trend ever qualified.
-  if (entries === 0 && !fallbackDone && step >= FALLBACK_STEP) {
+  // Qualifying-trade fallback: no buy has actually filled yet (issued-but-rejected
+  // trend orders must not suppress this).
+  if (filledBuys === 0 && !fallbackDone && step >= FALLBACK_STEP) {
     entries += 1;
     pending = { asset, side: 'buy', t: tNum, fallback: true };
     return { action: 'buy', pct: FALLBACK_PCT };

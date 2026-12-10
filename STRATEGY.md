@@ -25,9 +25,13 @@ already-established uptrend of one altcoin against BTC.
 
 ## Qualifying trade
 
-The competition requires at least one filled trade. If no trend qualifies by step
-240, the bot buys 20% on the next line and sells it on the following line — the
-smallest exposure that satisfies the bar.
+The competition requires at least one filled trade. If no buy has actually filled
+by step 240 — including when trend orders were issued but rejected for a missing
+fill candle (rejected orders return their entry slot and never count as trades) —
+the bot buys 20% on the next line and sells it on the following line, the smallest
+exposure that satisfies the bar. A pending order whose fill step passes with no
+line from its asset expires as rejected, so a vanished asset cannot block the
+fallback either.
 
 ## Mechanics
 
